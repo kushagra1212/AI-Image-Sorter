@@ -56,9 +56,50 @@ async function flushNow(run) {
   await fs.rename(tmp, file);
 }
 
-async function saveRun(run, { force = false } = {}) {
-  // Debounce added in Task 4; for now always flush.
-  await flushNow(run);
+let DEBOUNCE_MS = 1000;
+const timers = new Map(); // runId -> { timer, dirty }
+
+function _setDebounceMs(ms) {
+  DEBOUNCE_MS = ms;
 }
 
-module.exports = { RUNS_DIR, createRun, saveRun, flushNow, _nowISO: nowISO };
+async function saveRun(run, { force = false } = {}) {
+  const id = run.runId;
+  let state = timers.get(id);
+  if (!state) {
+    state = { timer: null, dirty: false };
+    timers.set(id, state);
+  }
+  if (force) {
+    if (state.timer) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    state.dirty = false;
+    await flushNow(run);
+    return;
+  }
+  state.dirty = true;
+  if (state.timer) return;
+  state.timer = setTimeout(async () => {
+    state.timer = null;
+    if (state.dirty) {
+      state.dirty = false;
+      try {
+        await flushNow(run);
+      } catch (e) {
+        console.error('saveRun flush failed (will retry on next save):', e.message);
+      }
+    }
+  }, DEBOUNCE_MS);
+  if (state.timer.unref) state.timer.unref();
+}
+
+module.exports = {
+  RUNS_DIR,
+  createRun,
+  saveRun,
+  flushNow,
+  _setDebounceMs,
+  _nowISO: nowISO,
+};
