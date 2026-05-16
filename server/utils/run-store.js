@@ -47,6 +47,9 @@ function createRun({ inputPath, outputPath, files }) {
   };
 }
 
+// WARNING: flushNow has no mutual exclusion. Concurrent forced saveRun(run, {force:true})
+// calls for the same run can interleave — writeFile to the shared .tmp then rename — and
+// tear a write. Callers must invoke forced saves sequentially (the single sort-runner orchestrator does).
 async function flushNow(run) {
   await fs.mkdir(RUNS_DIR, { recursive: true });
   run.updatedAt = nowISO();

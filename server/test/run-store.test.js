@@ -46,18 +46,21 @@ test('force save is atomic and leaves no .tmp', async () => {
 
 test('debounced save coalesces; force flushes immediately', async () => {
   store._setDebounceMs(60);
-  const run = store.createRun({ inputPath: '/in', outputPath: '/out', files: ['/in/a.png'] });
-  const file = path.join(store.RUNS_DIR, `${run.runId}.json`);
+  try {
+    const run = store.createRun({ inputPath: '/in', outputPath: '/out', files: ['/in/a.png'] });
+    const file = path.join(store.RUNS_DIR, `${run.runId}.json`);
 
-  run.items[0].status = 'classifying';
-  store.saveRun(run); // not forced -> scheduled
-  assert.strictEqual(fs.existsSync(file), false);
+    run.items[0].status = 'classifying';
+    store.saveRun(run); // not forced -> scheduled
+    assert.strictEqual(fs.existsSync(file), false);
 
-  run.items[0].status = 'done';
-  await store.saveRun(run, { force: true }); // flush now
-  assert.strictEqual(
-    JSON.parse(fs.readFileSync(file, 'utf8')).items[0].status,
-    'done'
-  );
-  store._setDebounceMs(1000);
+    run.items[0].status = 'done';
+    await store.saveRun(run, { force: true }); // flush now
+    assert.strictEqual(
+      JSON.parse(fs.readFileSync(file, 'utf8')).items[0].status,
+      'done'
+    );
+  } finally {
+    store._setDebounceMs(1000);
+  }
 });
