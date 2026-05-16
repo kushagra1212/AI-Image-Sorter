@@ -90,3 +90,26 @@ test('listRuns newest-first, skips unparseable; loaders work', async () => {
   const summary = await store.getStatusSummary();
   assert.deepStrictEqual(summary, { activeRunId: r1.runId, latestRunId: r2.runId });
 });
+
+test('recoverOnStartup marks processing run interrupted, resets in-flight items', async () => {
+  const run = store.createRun({
+    inputPath: '/in', outputPath: '/out',
+    files: ['/in/a.png', '/in/b.png', '/in/c.png'],
+  });
+  run.items[0].status = 'done';
+  run.items[1].status = 'classifying'; // in-flight -> reset
+  run.items[2].status = 'moving';      // in-flight -> reset
+  await store.saveRun(run, { force: true });
+
+  const recovered = await store.recoverOnStartup();
+  assert.strictEqual(recovered.runId, run.runId);
+  assert.strictEqual(recovered.status, 'interrupted');
+  assert.strictEqual(recovered.items[0].status, 'done');
+  assert.strictEqual(recovered.items[1].status, 'pending');
+  assert.strictEqual(recovered.items[2].status, 'pending');
+
+  const onDisk = await store.loadRun(run.runId);
+  assert.strictEqual(onDisk.status, 'interrupted');
+
+  assert.strictEqual(await store.recoverOnStartup(), null); // nothing to recover now
+});

@@ -157,6 +157,24 @@ async function getStatusSummary() {
   };
 }
 
+async function recoverOnStartup() {
+  const runs = await _readAll();
+  let recovered = null;
+  for (const r of runs) {
+    if (r.status !== 'processing') continue;
+    r.status = 'interrupted';
+    for (const it of r.items) {
+      if (it.status === 'classifying' || it.status === 'moving') {
+        it.status = 'pending';
+      }
+    }
+    await flushNow(r);
+    // Only the newest interrupted run is returned for auto-resume.
+    if (!recovered) recovered = r;
+  }
+  return recovered;
+}
+
 module.exports = {
   RUNS_DIR,
   createRun,
@@ -168,4 +186,5 @@ module.exports = {
   loadRun,
   getActiveRun,
   getStatusSummary,
+  recoverOnStartup,
 };
