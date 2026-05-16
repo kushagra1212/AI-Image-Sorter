@@ -98,6 +98,65 @@ async function saveRun(run, { force = false } = {}) {
   if (state.timer.unref) state.timer.unref();
 }
 
+async function _readAll() {
+  let names;
+  try {
+    names = await fs.readdir(RUNS_DIR);
+  } catch {
+    return [];
+  }
+  const runs = [];
+  for (const n of names) {
+    if (!n.endsWith('.json')) continue; // ignore .tmp and others
+    try {
+      const raw = await fs.readFile(path.join(RUNS_DIR, n), 'utf8');
+      runs.push(JSON.parse(raw));
+    } catch {
+      console.error(`run-store: skipping unparseable ${n}`);
+    }
+  }
+  runs.sort((a, b) => Number(b.runId) - Number(a.runId)); // newest first
+  return runs;
+}
+
+async function listRuns() {
+  const runs = await _readAll();
+  return runs.map((r) => ({
+    runId: r.runId,
+    status: r.status,
+    phase: r.phase,
+    inputPath: r.inputPath,
+    outputPath: r.outputPath,
+    counts: r.counts,
+    totalFiles: r.totalFiles,
+    startedAt: r.startedAt,
+    finishedAt: r.finishedAt,
+  }));
+}
+
+async function loadRun(runId) {
+  try {
+    const raw = await fs.readFile(path.join(RUNS_DIR, `${runId}.json`), 'utf8');
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+async function getActiveRun() {
+  const runs = await _readAll();
+  return runs.find((r) => r.status === 'processing') || null;
+}
+
+async function getStatusSummary() {
+  const runs = await _readAll();
+  const active = runs.find((r) => r.status === 'processing');
+  return {
+    activeRunId: active ? active.runId : null,
+    latestRunId: runs.length ? runs[0].runId : null,
+  };
+}
+
 module.exports = {
   RUNS_DIR,
   createRun,
@@ -105,4 +164,8 @@ module.exports = {
   flushNow,
   _setDebounceMs,
   _nowISO: nowISO,
+  listRuns,
+  loadRun,
+  getActiveRun,
+  getStatusSummary,
 };

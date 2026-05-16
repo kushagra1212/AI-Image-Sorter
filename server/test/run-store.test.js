@@ -64,3 +64,29 @@ test('debounced save coalesces; force flushes immediately', async () => {
     store._setDebounceMs(1000);
   }
 });
+
+test('listRuns newest-first, skips unparseable; loaders work', async () => {
+  const r1 = store.createRun({ inputPath: '/in', outputPath: '/o1', files: ['/in/a.png'] });
+  await store.saveRun(r1, { force: true });
+  await new Promise((res) => setTimeout(res, 5));
+  const r2 = store.createRun({ inputPath: '/in', outputPath: '/o2', files: ['/in/b.png'] });
+  r2.status = 'completed';
+  await store.saveRun(r2, { force: true });
+  fs.writeFileSync(path.join(store.RUNS_DIR, 'garbage.json'), '{ not json');
+
+  const list = await store.listRuns();
+  assert.strictEqual(list.length, 2);
+  assert.strictEqual(list[0].runId, r2.runId); // newest first
+  assert.strictEqual(list[0].outputPath, '/o2');
+  assert.ok(!('items' in list[0])); // meta only
+
+  const loaded = await store.loadRun(r1.runId);
+  assert.strictEqual(loaded.items.length, 1);
+  assert.strictEqual(await store.loadRun('nope'), null);
+
+  const active = await store.getActiveRun();
+  assert.strictEqual(active.runId, r1.runId); // r2 is completed
+
+  const summary = await store.getStatusSummary();
+  assert.deepStrictEqual(summary, { activeRunId: r1.runId, latestRunId: r2.runId });
+});
