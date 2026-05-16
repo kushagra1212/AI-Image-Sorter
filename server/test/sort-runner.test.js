@@ -88,3 +88,40 @@ test('canonicalize failure -> merge status error, identity labels', async () => 
   assert.strictEqual(run.items[0].canonicalLabel, 'cat photo'); // identity fallback
   assert.strictEqual(run.status, 'completed');
 });
+
+test('resume: done/error items skipped, only remaining processed', async () => {
+  let classifyCalls = 0;
+  let moveCalls = [];
+  const deps = fakeDeps({
+    classifyFile: () => 'image',
+    categorizeImage: async () => {
+      classifyCalls++;
+      return { label: 'photo', promptTokens: 5 };
+    },
+    canonicalizeCategories: async (c) => Object.fromEntries(c.map((x) => [x, x])),
+    copyFileToCategory: async (src, out, cat) => {
+      moveCalls.push(src);
+      return `${out}/${cat}/x`;
+    },
+  });
+
+  // Build a run as if interrupted: a.png done, b.png error(terminal), c.png pending.
+  const run = store.createRun({
+    inputPath: '/in', outputPath: '/out',
+    files: ['/in/a.png', '/in/b.png', '/in/c.png'],
+  });
+  run.items[0].status = 'done';
+  run.items[0].kind = 'image';
+  run.items[1].status = 'error';
+  run.items[1].kind = 'image';
+  run.items[2].status = 'pending';
+
+  await createSortRunner(deps).runSort(run);
+
+  assert.strictEqual(classifyCalls, 1); // only c.png classified
+  assert.deepStrictEqual(moveCalls, ['/in/c.png']); // only c.png moved
+  assert.strictEqual(run.items[0].status, 'done');
+  assert.strictEqual(run.items[1].status, 'error');
+  assert.strictEqual(run.items[2].status, 'done');
+  assert.strictEqual(run.status, 'completed');
+});

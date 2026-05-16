@@ -94,7 +94,7 @@ function createSortRunner(deps) {
       run.phase = 'moving';
       await runStore.saveRun(run, { force: true });
       for (const item of run.items) {
-        if (item.status === 'done') continue;
+        if (item.status === 'done' || item.status === 'error') continue;
         item.status = 'moving';
         try {
           item.dest = await copyFileToCategory(
