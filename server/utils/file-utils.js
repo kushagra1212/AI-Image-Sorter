@@ -87,6 +87,7 @@ module.exports = {
   findAllFiles,
   classifyFile,
   copyFileToCategory,
+  uniqueTargetPath,
   sanitizeCategory,
   IMAGE_EXTS,
 };

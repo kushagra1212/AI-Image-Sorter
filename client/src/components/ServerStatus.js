@@ -3,12 +3,26 @@ import { api } from '../api';
 
 export default function ServerStatus() {
   const [health, setHealth] = useState('checking...');
+
   useEffect(() => {
-    api
-      .getHealth()
-      .then((r) => setHealth(r.data.status === 'online' ? 'Healthy' : 'Unhealthy'))
-      .catch(() => setHealth('Offline'));
+    let alive = true;
+    let timer;
+    const poll = async () => {
+      try {
+        const r = await api.getHealth();
+        if (alive) setHealth(r.data.status === 'online' ? 'Healthy' : 'Unhealthy');
+      } catch {
+        if (alive) setHealth('Offline');
+      }
+      if (alive) timer = setTimeout(poll, 3000);
+    };
+    poll();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
   }, []);
+
   const color =
     health === 'Healthy' ? 'green' : health === 'Unhealthy' ? 'yellow' : 'red';
   return (

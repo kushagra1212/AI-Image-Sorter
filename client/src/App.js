@@ -3,15 +3,21 @@ import { api } from './api';
 import { useRunPolling } from './hooks/useRunPolling';
 import ServerStatus from './components/ServerStatus';
 import RunControls from './components/RunControls';
+import RunActions from './components/RunActions';
 import PassOverview from './components/PassOverview';
 import ProgressBar from './components/ProgressBar';
 import ItemLog from './components/ItemLog';
+import CategorySummary from './components/CategorySummary';
+
+// 'paused' is NOT terminal: a paused run is still active (loop alive /
+// recoverable) so the picker keeps it selected and Start stays disabled.
+const TERMINAL = ['completed', 'error', 'interrupted', 'stopped'];
 
 function App() {
   const [runs, setRuns] = useState([]);
   const [selectedRunId, setSelectedRunId] = useState(null);
   const [activeRunId, setActiveRunId] = useState(null);
-  const run = useRunPolling(selectedRunId);
+  const { run, refetch } = useRunPolling(selectedRunId);
 
   const refreshRuns = async () => {
     const { data } = await api.getRuns();
@@ -32,7 +38,7 @@ function App() {
   const runId = run ? run.runId : null;
   useEffect(() => {
     if (!run) return;
-    const terminal = ['completed', 'error', 'interrupted'].includes(runStatus);
+    const terminal = TERMINAL.includes(runStatus);
     setActiveRunId(terminal ? null : runId);
     if (terminal) refreshRuns();
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -41,6 +47,12 @@ function App() {
   const onStarted = async (runId) => {
     setActiveRunId(runId);
     setSelectedRunId(runId);
+    await refreshRuns();
+  };
+
+  // Destructive / control actions: refetch the run, then the run list.
+  const onChanged = async () => {
+    await refetch();
     await refreshRuns();
   };
 
@@ -68,9 +80,11 @@ function App() {
             <div className="text-sm text-slate-500">
               {run.inputPath} → {run.outputPath}
             </div>
+            <RunActions run={run} onChanged={onChanged} />
             <PassOverview run={run} />
             <ProgressBar run={run} />
-            <ItemLog run={run} />
+            <CategorySummary run={run} onChanged={onChanged} />
+            <ItemLog run={run} onChanged={onChanged} />
             {run.error && (
               <div className="p-3 rounded-xl text-center text-sm bg-red-50 text-red-600 border border-red-100">
                 {run.error}

@@ -1,7 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { api } from '../api';
 
-const TERMINAL = ['completed', 'error', 'interrupted'];
+// 'paused' is intentionally NOT terminal: the poller keeps polling so the
+// UI stays live (and shows auto-resume) while a run is paused.
+const TERMINAL = ['completed', 'error', 'interrupted', 'stopped'];
 
 // Polls the full run snapshot every second until the run is terminal.
 // The run's items[] is pre-allocated and mutated in place by the server,
@@ -10,32 +12,44 @@ const TERMINAL = ['completed', 'error', 'interrupted'];
 // small for a local single-user tool; the spec accepts this rewrite cost.
 export function useRunPolling(runId) {
   const [run, setRun] = useState(null);
+  const aliveRef = useRef(false);
+
+  // Manual refetch for destructive actions on a terminal (non-polling) run.
+  const refetch = useCallback(async () => {
+    if (!runId) return;
+    try {
+      const { data } = await api.getRun(runId);
+      setRun(data);
+    } catch {
+      /* transient: next user action / poll will recover */
+    }
+  }, [runId]);
 
   useEffect(() => {
     if (!runId) {
       setRun(null);
       return;
     }
-    let alive = true;
+    aliveRef.current = true;
     let timer;
 
     async function tick() {
       try {
         const { data } = await api.getRun(runId);
-        if (!alive) return;
+        if (!aliveRef.current) return;
         setRun(data);
         if (!TERMINAL.includes(data.status)) timer = setTimeout(tick, 1000);
       } catch (e) {
-        if (alive) timer = setTimeout(tick, 2000); // transient: back off, retry
+        if (aliveRef.current) timer = setTimeout(tick, 2000); // transient: back off
       }
     }
 
     tick();
     return () => {
-      alive = false;
+      aliveRef.current = false;
       clearTimeout(timer);
     };
   }, [runId]);
 
-  return run;
+  return { run, refetch };
 }

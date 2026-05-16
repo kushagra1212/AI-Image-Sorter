@@ -31,6 +31,8 @@ function createRun({ inputPath, outputPath, files }) {
     outputPath,
     status: 'processing',
     phase: 'scanning',
+    control: 'run', // 'run' | 'pause' | 'stop' — cooperative cancellation
+    pauseReason: null, // 'manual' | 'llama-unhealthy' when paused
     startedAt: ts,
     updatedAt: ts,
     finishedAt: null,
@@ -143,14 +145,28 @@ async function loadRun(runId) {
   }
 }
 
+// A paused run is still "active" — its runner loop is alive (or recoverable)
+// and a new sort must not be started over it.
+const ACTIVE = new Set(['processing', 'paused']);
+
 async function getActiveRun() {
   const runs = await _readAll();
-  return runs.find((r) => r.status === 'processing') || null;
+  return runs.find((r) => ACTIVE.has(r.status)) || null;
+}
+
+// Items caught mid-flight when a run stops/pauses/crashes must be re-tried,
+// not left stuck in a transient state.
+function resetInflight(run) {
+  for (const it of run.items) {
+    if (it.status === 'classifying' || it.status === 'moving') {
+      it.status = 'pending';
+    }
+  }
 }
 
 async function getStatusSummary() {
   const runs = await _readAll();
-  const active = runs.find((r) => r.status === 'processing');
+  const active = runs.find((r) => ACTIVE.has(r.status));
   return {
     activeRunId: active ? active.runId : null,
     latestRunId: runs.length ? runs[0].runId : null,
@@ -161,15 +177,16 @@ async function recoverOnStartup() {
   const runs = await _readAll();
   let recovered = null;
   for (const r of runs) {
-    if (r.status !== 'processing') continue;
+    // 'stopped' is terminal — the user explicitly halted it; never auto-resume.
+    // 'processing' (crashed mid-run) and 'paused' (process died while paused)
+    // are both recoverable.
+    if (r.status !== 'processing' && r.status !== 'paused') continue;
     r.status = 'interrupted';
-    for (const it of r.items) {
-      if (it.status === 'classifying' || it.status === 'moving') {
-        it.status = 'pending';
-      }
-    }
+    r.control = 'run';
+    r.pauseReason = null;
+    resetInflight(r);
     await flushNow(r);
-    // Only the newest interrupted run is returned for auto-resume.
+    // Only the newest recoverable run is returned for auto-resume.
     if (!recovered) recovered = r;
   }
   return recovered;
@@ -187,4 +204,5 @@ module.exports = {
   getActiveRun,
   getStatusSummary,
   recoverOnStartup,
+  resetInflight,
 };

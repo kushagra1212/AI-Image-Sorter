@@ -7,7 +7,90 @@ function createSortRunner(deps) {
     categorizeImage,
     canonicalizeCategories,
     runStore,
+    // Injected so tests stay offline-free. Defaults keep a run flowing
+    // (always healthy, real timer) so existing single-pass tests are
+    // unaffected.
+    checkHealth = async () => ({ status: 'online' }),
+    sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   } = deps;
+
+  const HEALTH_THROTTLE_MS = 5000;
+  const PAUSE_POLL_MS = 1000;
+  let lastHealthAt = 0;
+
+  // Re-read the persisted control/pauseReason (the single source of truth;
+  // control endpoints write the disk copy, not this in-memory object).
+  async function readControl(run) {
+    const disk = await runStore.loadRun(run.runId);
+    if (disk) {
+      run.control = disk.control || 'run';
+      run.pauseReason = disk.pauseReason ?? null;
+    }
+  }
+
+  // Cooperative cancellation point, called at every item boundary.
+  // Returns 'stop' (caller must return) or 'continue'.
+  async function checkControl(run) {
+    await readControl(run);
+
+    if (run.control === 'stop') {
+      run.status = 'stopped';
+      run.phase = 'stopped';
+      await runStore.saveRun(run, { force: true });
+      return 'stop';
+    }
+
+    // Proactive, throttled watchdog: a dead llama-server used to silently
+    // route every image to `uncategorized`. Auto-pause instead.
+    if (run.control === 'run') {
+      const now = Date.now();
+      if (now - lastHealthAt >= HEALTH_THROTTLE_MS) {
+        lastHealthAt = now;
+        const h = await checkHealth();
+        if (h.status !== 'online') {
+          run.control = 'pause';
+          run.pauseReason = 'llama-unhealthy';
+          await runStore.saveRun(run, { force: true });
+        }
+      }
+    }
+
+    if (run.control === 'pause') {
+      run.status = 'paused';
+      await runStore.saveRun(run, { force: true });
+      // eslint-disable-next-line no-constant-condition
+      while (true) {
+        await sleep(PAUSE_POLL_MS);
+        await readControl(run);
+        if (run.control === 'stop') {
+          run.status = 'stopped';
+          run.phase = 'stopped';
+          await runStore.saveRun(run, { force: true });
+          return 'stop';
+        }
+        if (run.control === 'run') {
+          run.status = 'processing';
+          run.pauseReason = null;
+          await runStore.saveRun(run, { force: true });
+          return 'continue';
+        }
+        // Still paused. If it was an auto-pause, poll health and self-resume
+        // once the server is back (a network error counts as unhealthy).
+        if (run.pauseReason === 'llama-unhealthy') {
+          const h = await checkHealth();
+          if (h.status === 'online') {
+            run.control = 'run';
+            run.pauseReason = null;
+            run.status = 'processing';
+            await runStore.saveRun(run, { force: true });
+            return 'continue';
+          }
+        }
+      }
+    }
+
+    return 'continue';
+  }
 
   async function runSort(run) {
     try {
@@ -49,6 +132,7 @@ function createSortRunner(deps) {
       for (const item of run.items) {
         if (item.status === 'done' || item.status === 'error') continue;
         if (item.status === 'classified') continue; // already classified, awaiting move
+        if ((await checkControl(run)) === 'stop') return;
         item.kind = classifyFile(item.path);
         item.startedAt = item.startedAt || runStore._nowISO();
         if (item.kind === 'image') {
@@ -111,6 +195,7 @@ function createSortRunner(deps) {
       await runStore.saveRun(run, { force: true });
       for (const item of run.items) {
         if (item.status === 'done' || item.status === 'error') continue;
+        if ((await checkControl(run)) === 'stop') return;
         item.status = 'moving';
         try {
           item.dest = await copyFileToCategory(

@@ -4,7 +4,7 @@ const MAX_DIM = 768;
 const JPEG_Q = 80;
 
 async function downscaleImage(filePath, { sharpLib = sharpLibDefault } = {}) {
-  const buf = await sharpLib(filePath)
+  const buf = await sharpLib(filePath, { failOn: 'none' })
     .rotate()
     .resize({ width: MAX_DIM, height: MAX_DIM, fit: 'inside', withoutEnlargement: true })
     .jpeg({ quality: JPEG_Q })
