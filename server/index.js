@@ -1,59 +1,47 @@
-const express = require('express');
-const cors = require('cors');
-const { checkHealth, categorizeImage } = require('./utils/llama-api');
-const { findImages, moveImageToCategory } = require('./utils/file-utils');
-const fs = require('fs').promises;
+const { createApp } = require('./app');
+const store = require('./utils/run-store');
+const { createSortRunner } = require('./sort-runner');
+const {
+  categorizeImage,
+  canonicalizeCategories,
+  downscaleImage,
+} = require('./utils/llama-api');
+const {
+  findAllFiles,
+  classifyFile,
+  copyFileToCategory,
+} = require('./utils/file-utils');
 
-const app = express();
-app.use(cors());
-app.use(express.json());
-
-let sortingState = {
-  progress: 0,
-  currentFile: '',
-  totalFiles: 0,
-  sortedFiles: 0,
-  status: 'idle'
-};
-
-app.get('/api/health', async (req, res) => {
-  const health = await checkHealth();
-  res.json(health);
+const runner = createSortRunner({
+  findAllFiles,
+  classifyFile,
+  copyFileToCategory,
+  downscaleImage,
+  categorizeImage,
+  canonicalizeCategories,
+  runStore: store,
 });
 
-app.get('/api/status', (req, res) => {
-  res.json(sortingState);
-});
+function startSort(run) {
+  // fire and forget; progress is read via the run file / API
+  runner.runSort(run).catch((e) => console.error('runSort crashed:', e));
+}
 
-app.post('/api/start-sort', async (req, res) => {
-  const { inputPath, outputPath } = req.body;
-  
-  sortingState = { progress: 0, currentFile: '', totalFiles: 0, sortedFiles: 0, status: 'processing' };
-  
-  try {
-    const images = await findImages(inputPath);
-    sortingState.totalFiles = images.length;
-    
-    for (const imagePath of images) {
-      sortingState.currentFile = imagePath;
-      try {
-        const base64 = await fs.readFile(imagePath, { encoding: 'base64' });
-        const category = await categorizeImage(base64);
-        await moveImageToCategory(imagePath, outputPath, category);
-      } catch (err) {
-        console.error(`Error processing ${imagePath}:`, err);
-        await moveImageToCategory(imagePath, outputPath, 'uncategorized');
-      }
-      sortingState.sortedFiles++;
-      sortingState.progress = (sortingState.sortedFiles / sortingState.totalFiles) * 100;
-    }
-    sortingState.status = 'completed';
-  } catch (error) {
-    sortingState.status = 'error';
-    console.error('Sorting error:', error);
+async function bootstrapResume(deps = { startSort }) {
+  const interrupted = await store.recoverOnStartup();
+  if (interrupted) {
+    console.log(`Resuming interrupted run ${interrupted.runId}`);
+    deps.startSort(interrupted);
   }
-  
-  res.json({ success: true });
-});
+}
 
-app.listen(3001, () => console.log('Backend running on http://localhost:3001'));
+if (require.main === module) {
+  const app = createApp({ startSort });
+  const PORT = 3001;
+  app.listen(PORT, async () => {
+    console.log(`Backend running on http://localhost:${PORT}`);
+    await bootstrapResume({ startSort });
+  });
+}
+
+module.exports = { bootstrapResume, startSort };
