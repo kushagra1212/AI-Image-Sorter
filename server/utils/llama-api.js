@@ -42,32 +42,42 @@ const CATEGORY_PROMPT =
  * random categories.)
  *
  * @param {string} base64Image - base64-encoded image bytes
- * @param {string} mime - image mime type, e.g. "image/png"
+ * @param {string} mime - image mime type, e.g. "image/jpeg"
+ * @param {object} [opts]
+ * @param {object} [opts.client] - injectable axios-compatible client (default: axios)
+ * @returns {{ label: string, promptTokens: number|null }}
  */
-async function categorizeImage(base64Image, mime = 'image/png') {
-  const response = await axios.post(
-    `${LLAMA_SERVER_URL}/v1/chat/completions`,
-    {
-      messages: [
-        {
-          role: 'user',
-          content: [
-            { type: 'text', text: CATEGORY_PROMPT },
-            {
-              type: 'image_url',
-              image_url: { url: `data:${mime};base64,${base64Image}` },
-            },
-          ],
-        },
-      ],
-      temperature: 0,
-      max_tokens: 20,
-    },
-    { timeout: 120000 }
-  );
-
-  const content = response.data?.choices?.[0]?.message?.content;
-  return (content || '').trim();
+async function categorizeImage(base64Image, mime = 'image/jpeg', { client = axios } = {}) {
+  try {
+    const response = await client.post(
+      `${LLAMA_SERVER_URL}/v1/chat/completions`,
+      {
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: CATEGORY_PROMPT },
+              { type: 'image_url', image_url: { url: `data:${mime};base64,${base64Image}` } },
+            ],
+          },
+        ],
+        temperature: 0,
+        max_tokens: 20,
+      },
+      { timeout: 120000 }
+    );
+    const content = response.data?.choices?.[0]?.message?.content;
+    return {
+      label: (content || '').trim(),
+      promptTokens: response.data?.usage?.prompt_tokens ?? null,
+    };
+  } catch (err) {
+    const data = err.response?.data?.error;
+    const e = new Error(data?.message || err.message);
+    e.status = err.response?.status ?? null;
+    e.promptTokens = data?.n_prompt_tokens ?? null;
+    throw e;
+  }
 }
 
 /**
