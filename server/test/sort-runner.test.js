@@ -1,0 +1,49 @@
+const { test, afterEach } = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const store = require('../utils/run-store');
+const { createSortRunner } = require('../sort-runner');
+
+afterEach(() => fs.rmSync(store.RUNS_DIR, { recursive: true, force: true }));
+
+function fakeDeps(overrides = {}) {
+  return {
+    findAllFiles: async () => ['/in/a.png', '/in/b.png', '/in/song.mp3'],
+    classifyFile: (p) => (p.endsWith('.mp3') ? 'audio' : 'image'),
+    downscaleImage: async () => ({ base64: 'x', mime: 'image/jpeg' }),
+    categorizeImage: async (b, m) =>
+      ({ label: 'app screenshot', promptTokens: 1000 }),
+    canonicalizeCategories: async (cats) =>
+      Object.fromEntries(cats.map((c) => [c, 'screenshot'])),
+    copyFileToCategory: async (src, out, cat) => `${out}/${cat}/${src.split('/').pop()}`,
+    runStore: store,
+    ...overrides,
+  };
+}
+
+test('fresh run: classify, merge, move; counts + items populated', async () => {
+  const deps = fakeDeps();
+  const run = store.createRun({ inputPath: '/in', outputPath: '/out', files: [] });
+  const runner = createSortRunner(deps);
+  await runner.runSort(run);
+
+  assert.strictEqual(run.status, 'completed');
+  assert.strictEqual(run.phase, 'done');
+  assert.strictEqual(run.totalFiles, 3);
+  assert.strictEqual(run.counts.classified, 2); // 2 images
+  assert.strictEqual(run.counts.moved, 3);      // 3 files moved
+  assert.strictEqual(run.counts.errors, 0);
+  assert.strictEqual(run.passes.merge.status, 'done');
+
+  const img = run.items.find((x) => x.name === 'a.png');
+  assert.strictEqual(img.kind, 'image');
+  assert.strictEqual(img.rawLabel, 'app screenshot');
+  assert.strictEqual(img.canonicalLabel, 'screenshot');
+  assert.strictEqual(img.status, 'done');
+  assert.ok(img.dest.endsWith('/a.png'));
+
+  const aud = run.items.find((x) => x.name === 'song.mp3');
+  assert.strictEqual(aud.kind, 'audio');
+  assert.strictEqual(aud.canonicalLabel, 'audio'); // fixed bucket
+  assert.strictEqual(aud.status, 'done');
+});
