@@ -81,8 +81,9 @@ function createSortRunner(deps) {
       }
       for (const item of run.items) {
         if (item.kind === 'image') {
-          item.canonicalLabel =
-            run.categoryMap[item.rawLabel] || item.rawLabel || 'uncategorized';
+          item.canonicalLabel = item.error
+            ? 'uncategorized'
+            : run.categoryMap[item.rawLabel] || item.rawLabel || 'uncategorized';
         } else {
           item.canonicalLabel = item.rawLabel; // fixed bucket
         }

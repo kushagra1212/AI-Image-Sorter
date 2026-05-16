@@ -47,3 +47,44 @@ test('fresh run: classify, merge, move; counts + items populated', async () => {
   assert.strictEqual(aud.canonicalLabel, 'audio'); // fixed bucket
   assert.strictEqual(aud.status, 'done');
 });
+
+test('classify 400 -> error item, moved to uncategorized, counts.errors', async () => {
+  const deps = fakeDeps({
+    findAllFiles: async () => ['/in/big.png'],
+    classifyFile: () => 'image',
+    categorizeImage: async () => {
+      const e = new Error('request (4164 tokens) exceeds...');
+      e.status = 400;
+      e.promptTokens = 4164;
+      throw e;
+    },
+  });
+  const run = store.createRun({ inputPath: '/in', outputPath: '/out', files: [] });
+  await createSortRunner(deps).runSort(run);
+
+  const it = run.items[0];
+  assert.strictEqual(run.counts.errors, 1);
+  assert.match(it.error, /4164 tokens/);
+  assert.strictEqual(it.promptTokens, 4164);
+  assert.strictEqual(it.canonicalLabel, 'uncategorized');
+  assert.strictEqual(it.status, 'done'); // still moved
+  assert.ok(it.dest.includes('uncategorized'));
+  assert.strictEqual(run.status, 'completed');
+});
+
+test('canonicalize failure -> merge status error, identity labels', async () => {
+  const deps = fakeDeps({
+    findAllFiles: async () => ['/in/a.png'],
+    classifyFile: () => 'image',
+    categorizeImage: async () => ({ label: 'cat photo', promptTokens: 10 }),
+    canonicalizeCategories: async () => {
+      throw new Error('llm down');
+    },
+  });
+  const run = store.createRun({ inputPath: '/in', outputPath: '/out', files: [] });
+  await createSortRunner(deps).runSort(run);
+
+  assert.strictEqual(run.passes.merge.status, 'error');
+  assert.strictEqual(run.items[0].canonicalLabel, 'cat photo'); // identity fallback
+  assert.strictEqual(run.status, 'completed');
+});
