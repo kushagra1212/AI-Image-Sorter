@@ -12,6 +12,15 @@ function createSortRunner(deps) {
     // unaffected.
     checkHealth = async () => ({ status: 'online' }),
     sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+    // Real on-disk existence check, injected so tests stay fs-free.
+    destExists = async (p) => {
+      try {
+        await require('fs').promises.access(p);
+        return true;
+      } catch {
+        return false;
+      }
+    },
   } = deps;
 
   const HEALTH_THROTTLE_MS = 5000;
@@ -106,6 +115,19 @@ function createSortRunner(deps) {
         run.totalFiles = rebuilt.totalFiles;
         run.passes.classify.total = files.length;
         run.passes.move.total = files.length;
+      }
+
+      // Destination reconciliation: a 'done' item whose copied file no
+      // longer exists (user wiped/cleared the destination) must be
+      // re-copied. Reset it to 'classified' so the count recompute below
+      // drops it from `moved` and the move pass picks it up again. No
+      // re-classification (the classify pass skips 'classified').
+      for (const item of run.items) {
+        if (item.status === 'done' && item.dest && !(await destExists(item.dest))) {
+          item.status = 'classified';
+          item.dest = null;
+          item.finishedAt = null;
+        }
       }
 
       // Recompute counts from item state so a resumed run (which carries

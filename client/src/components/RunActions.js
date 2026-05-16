@@ -35,7 +35,7 @@ export default function RunActions({ run, onChanged }) {
     if (status === 'interrupted') return { text: 'Interrupted — resume to continue', tone: 'slate' };
     if (status === 'processing') return { text: `Running — ${run.phase}`, tone: 'blue' };
     if (status === 'completed') return { text: 'Completed', tone: 'green' };
-    if (status === 'error') return { text: 'Errored', tone: 'red' };
+    if (status === 'error') return { text: 'Errored — re-run to finish the copy', tone: 'red' };
     return { text: status, tone: 'slate' };
   })();
 
@@ -73,6 +73,16 @@ export default function RunActions({ run, onChanged }) {
               onClick={() => act('resume')}
             >
               Resume
+            </button>
+          )}
+          {status === 'error' && (
+            <button
+              className={`${btn} border-green-300 text-green-700 hover:bg-green-50`}
+              disabled={busy}
+              title="Resume from where it stopped — classification is kept, only the copy re-runs"
+              onClick={() => act('retry')}
+            >
+              Re-run copy
             </button>
           )}
           <button

@@ -85,9 +85,28 @@ function createApp(deps) {
     const run = await store.loadRun(req.params.id);
     if (!run) return res.status(404).json({ error: 'run not found' });
     const action = (req.body.action || '').trim();
-    if (!['pause', 'resume', 'stop'].includes(action)) {
-      return res.status(400).json({ error: 'action must be pause | resume | stop' });
+    if (!['pause', 'resume', 'stop', 'retry'].includes(action)) {
+      return res.status(400).json({ error: 'action must be pause | resume | stop | retry' });
     }
+
+    // `retry` is the only action valid on a terminal run: it re-dispatches
+    // the runner from where it left off. Classification is preserved (the
+    // runner skips classified/done items), so this is a copy-only resume —
+    // e.g. recovering an errored move pass after freeing disk space.
+    if (action === 'retry') {
+      if (!['error', 'completed', 'stopped'].includes(run.status)) {
+        return res.status(409).json({ error: `cannot retry a ${run.status} run` });
+      }
+      run.control = 'run';
+      run.error = '';
+      run.pauseReason = null;
+      store.resetInflight(run);
+      run.status = 'processing';
+      await store.saveRun(run, { force: true });
+      startSort(run);
+      return res.json({ ok: true, status: run.status, control: run.control });
+    }
+
     if (CONTROL_TERMINAL.has(run.status)) {
       return res.status(409).json({ error: `run already ${run.status}` });
     }

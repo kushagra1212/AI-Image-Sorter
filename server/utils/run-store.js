@@ -2,7 +2,10 @@ const fs = require('fs').promises;
 const fsSync = require('fs');
 const path = require('path');
 
-const RUNS_DIR = path.join(__dirname, '..', 'data', 'runs');
+// Env-overridable so the test suite (which rmSync's this dir in afterEach)
+// can point at a throwaway temp dir instead of nuking production run state.
+const RUNS_DIR =
+  process.env.SORT_RUNS_DIR || path.join(__dirname, '..', 'data', 'runs');
 
 function nowISO() {
   return new Date().toISOString();

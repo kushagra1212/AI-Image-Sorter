@@ -126,6 +126,45 @@ test('resume: done/error items skipped, only remaining processed', async () => {
   assert.strictEqual(run.status, 'completed');
 });
 
+test('resume re-copies done items whose destination file was deleted', async () => {
+  const moveCalls = [];
+  const deleted = new Set(['/out/screenshot/a.png']); // user wiped this copy
+  const deps = fakeDeps({
+    classifyFile: () => 'image',
+    categorizeImage: async () => ({ label: 'app screenshot', promptTokens: 7 }),
+    canonicalizeCategories: async (cats) =>
+      Object.fromEntries(cats.map((c) => [c, 'screenshot'])),
+    copyFileToCategory: async (src, out, cat) => {
+      moveCalls.push(src);
+      return `${out}/${cat}/${src.split('/').pop()}`;
+    },
+    destExists: async (p) => !deleted.has(p),
+  });
+
+  const run = store.createRun({
+    inputPath: '/in', outputPath: '/out',
+    files: ['/in/a.png', '/in/b.png'],
+  });
+  // Both moved in a prior run; user then deleted a.png from the destination.
+  for (const it of run.items) {
+    it.status = 'done';
+    it.kind = 'image';
+    it.rawLabel = 'app screenshot';
+    it.canonicalLabel = 'screenshot';
+  }
+  run.items[0].dest = '/out/screenshot/a.png'; // gone
+  run.items[1].dest = '/out/screenshot/b.png'; // still present
+
+  await createSortRunner(deps).runSort(run);
+
+  assert.strictEqual(run.status, 'completed');
+  assert.deepStrictEqual(moveCalls, ['/in/a.png']); // only the missing one re-copied
+  assert.strictEqual(run.items[0].status, 'done');
+  assert.strictEqual(run.items[1].status, 'done');
+  assert.strictEqual(run.counts.moved, 2);
+  assert.deepStrictEqual(run.counts.byCategory, { screenshot: 2 });
+});
+
 test('resume recomputes counts from item state (no double-count, no re-copy of done)', async () => {
   const moveCalls = [];
   const deps = fakeDeps({
