@@ -32,3 +32,14 @@ test('createRun builds schema and writes file', async () => {
   assert.strictEqual(onDisk.items.length, 2);
   assert.strictEqual(onDisk.passes.classify.total, 2);
 });
+
+test('force save is atomic and leaves no .tmp', async () => {
+  const run = store.createRun({ inputPath: '/in', outputPath: '/out', files: ['/in/a.png'] });
+  run.items[0].status = 'done';
+  await store.saveRun(run, { force: true });
+
+  const entries = fs.readdirSync(store.RUNS_DIR);
+  assert.deepStrictEqual(entries, [`${run.runId}.json`]);
+  const onDisk = JSON.parse(fs.readFileSync(path.join(store.RUNS_DIR, `${run.runId}.json`), 'utf8'));
+  assert.strictEqual(onDisk.items[0].status, 'done');
+});
