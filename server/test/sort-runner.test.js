@@ -125,3 +125,51 @@ test('resume: done/error items skipped, only remaining processed', async () => {
   assert.strictEqual(run.items[2].status, 'done');
   assert.strictEqual(run.status, 'completed');
 });
+
+test('resume recomputes counts from item state (no double-count, no re-copy of done)', async () => {
+  const moveCalls = [];
+  const deps = fakeDeps({
+    classifyFile: () => 'image',
+    categorizeImage: async () => ({ label: 'app screenshot', promptTokens: 7 }),
+    canonicalizeCategories: async (cats) =>
+      Object.fromEntries(cats.map((c) => [c, 'screenshot'])),
+    copyFileToCategory: async (src, out, cat) => {
+      moveCalls.push(src);
+      return `${out}/${cat}/${src.split('/').pop()}`;
+    },
+  });
+
+  const run = store.createRun({
+    inputPath: '/in',
+    outputPath: '/out',
+    files: ['/in/a.png', '/in/b.png', '/in/c.png', '/in/d.png'],
+  });
+  // Interrupted state.
+  run.items[0].status = 'done';
+  run.items[0].kind = 'image';
+  run.items[0].rawLabel = 'app screenshot';
+  run.items[0].canonicalLabel = 'screenshot';
+  run.items[1].status = 'error';
+  run.items[1].kind = 'image';
+  run.items[1].error = 'boom';
+  run.items[2].status = 'classified';
+  run.items[2].kind = 'image';
+  run.items[2].rawLabel = 'photo';
+  run.items[3].status = 'pending';
+  // Stale, inflated persisted counts that must be discarded on resume.
+  run.counts = { classified: 99, moved: 99, errors: 99, byCategory: { junk: 99 } };
+
+  await createSortRunner(deps).runSort(run);
+
+  assert.strictEqual(run.status, 'completed');
+  assert.strictEqual(run.counts.classified, 3); // a(done) + c(classified) + d(new)
+  assert.strictEqual(run.counts.errors, 1); // b only
+  assert.strictEqual(run.counts.moved, 3); // a(already) + c + d
+  assert.deepStrictEqual(run.counts.byCategory, { screenshot: 3 });
+  // The already-done file is NOT re-copied; the errored file is skipped.
+  assert.ok(!moveCalls.includes('/in/a.png'));
+  assert.ok(!moveCalls.includes('/in/b.png'));
+  assert.deepStrictEqual(moveCalls.sort(), ['/in/c.png', '/in/d.png']);
+  assert.strictEqual(run.items[0].status, 'done');
+  assert.strictEqual(run.items[1].status, 'error');
+});

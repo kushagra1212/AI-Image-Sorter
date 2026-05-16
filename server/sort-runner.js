@@ -25,6 +25,22 @@ function createSortRunner(deps) {
         run.passes.move.total = files.length;
       }
 
+      // Recompute counts from item state so a resumed run (which carries
+      // stale persisted counts) does not double-count. Fresh runs have all
+      // items 'pending', so every count derives to 0 (matches createRun).
+      run.counts.classified = run.items.filter(
+        (x) => x.kind === 'image' && !x.error && (x.status === 'classified' || x.status === 'done')
+      ).length;
+      run.counts.errors = run.items.filter((x) => x.error).length;
+      run.counts.moved = run.items.filter((x) => x.status === 'done').length;
+      run.counts.byCategory = {};
+      for (const x of run.items) {
+        if (x.status === 'done' && x.canonicalLabel) {
+          run.counts.byCategory[x.canonicalLabel] =
+            (run.counts.byCategory[x.canonicalLabel] || 0) + 1;
+        }
+      }
+
       run.status = 'processing';
 
       // --- pass 1: classify ---

@@ -1,13 +1,15 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { api } from '../api';
 
 const TERMINAL = ['completed', 'error', 'interrupted'];
 
-// Loads a full snapshot once, then polls the incremental ?since= tail
-// every second, appending new item rows until the run is terminal.
+// Polls the full run snapshot every second until the run is terminal.
+// The run's items[] is pre-allocated and mutated in place by the server,
+// so rows must be re-read whole each tick (a tail-only ?since= cursor
+// would never observe in-place status/label/dest changes). Run JSON is
+// small for a local single-user tool; the spec accepts this rewrite cost.
 export function useRunPolling(runId) {
   const [run, setRun] = useState(null);
-  const cursor = useRef(0);
 
   useEffect(() => {
     if (!runId) {
@@ -17,36 +19,18 @@ export function useRunPolling(runId) {
     let alive = true;
     let timer;
 
-    async function snapshot() {
-      const { data } = await api.getRun(runId);
-      if (!alive) return;
-      cursor.current = data.items.length;
-      setRun(data);
-      if (!TERMINAL.includes(data.status)) timer = setTimeout(poll, 1000);
-    }
-
-    async function poll() {
+    async function tick() {
       try {
-        const { data } = await api.getRunItems(runId, cursor.current, 500);
+        const { data } = await api.getRun(runId);
         if (!alive) return;
-        cursor.current += data.items.length;
-        setRun((prev) => ({
-          ...prev,
-          status: data.status,
-          phase: data.phase,
-          counts: data.counts,
-          passes: data.passes,
-          categoryMap: data.categoryMap,
-          error: data.error,
-          items: prev ? [...prev.items, ...data.items] : data.items,
-        }));
-        if (!TERMINAL.includes(data.status)) timer = setTimeout(poll, 1000);
+        setRun(data);
+        if (!TERMINAL.includes(data.status)) timer = setTimeout(tick, 1000);
       } catch (e) {
-        timer = setTimeout(poll, 2000); // transient: back off, keep trying
+        if (alive) timer = setTimeout(tick, 2000); // transient: back off, retry
       }
     }
 
-    snapshot();
+    tick();
     return () => {
       alive = false;
       clearTimeout(timer);
