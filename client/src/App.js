@@ -1,109 +1,88 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { api } from './api';
-import './App.css';
+import { useRunPolling } from './hooks/useRunPolling';
+import ServerStatus from './components/ServerStatus';
+import RunControls from './components/RunControls';
+import PassOverview from './components/PassOverview';
+import ProgressBar from './components/ProgressBar';
+import ItemLog from './components/ItemLog';
 
 function App() {
-  const [inputPath, setInputPath] = useState('');
-  const [outputPath, setOutputPath] = useState('');
-  const [status, setStatus] = useState('idle'); // 'idle', 'processing', 'success', 'error'
-  const [progress, setProgress] = useState(0);
-  const [currentFile, setCurrentFile] = useState('');
-  const [health, setHealth] = useState('checking...');
-  const [message, setMessage] = useState('');
+  const [runs, setRuns] = useState([]);
+  const [selectedRunId, setSelectedRunId] = useState(null);
+  const [activeRunId, setActiveRunId] = useState(null);
+  const run = useRunPolling(selectedRunId);
 
-  useEffect(() => {
-    checkHealth();
-  }, []);
-
-  useEffect(() => {
-    let interval;
-    if (status === 'processing') {
-      interval = setInterval(async () => {
-        try {
-          const res = await api.getStatus();
-          const data = res.data;
-          setProgress(data.progress);
-          setCurrentFile(data.currentFile);
-          if (data.status === 'completed') {
-            setStatus('success');
-            setMessage('Sorting completed successfully!');
-            clearInterval(interval);
-          } else if (data.status === 'error') {
-            setStatus('error');
-            setMessage(`Error: ${data.error}`);
-            clearInterval(interval);
-          }
-        } catch (err) {
-          console.error('Polling error:', err);
-        }
-      }, 1000);
-    }
-    return () => clearInterval(interval);
-  }, [status]);
-
-  const checkHealth = async () => {
-    try {
-      const res = await api.getHealth();
-      setHealth(res.data.status === 'ok' ? 'Healthy' : 'Unhealthy');
-    } catch (err) {
-      setHealth('Offline');
-    }
+  const refreshRuns = async () => {
+    const { data } = await api.getRuns();
+    setRuns(data);
   };
 
-  const handleStartSort = async (e) => {
-    e.preventDefault();
-    setMessage('');
-    setStatus('processing');
-    setProgress(0);
-    setCurrentFile('');
+  useEffect(() => {
+    (async () => {
+      const { data } = await api.getStatus();
+      setActiveRunId(data.activeRunId);
+      setSelectedRunId(data.activeRunId || data.latestRunId);
+      await refreshRuns();
+    })();
+  }, []);
 
-    try {
-      await api.startSort({ inputPath, outputPath });
-    } catch (err) {
-      setStatus('error');
-      setMessage(err.response?.data?.error || 'Failed to start sorting');
-    }
+  // Keep the run list + active flag fresh while a run is in flight.
+  const runStatus = run ? run.status : null;
+  const runId = run ? run.runId : null;
+  useEffect(() => {
+    if (!run) return;
+    const terminal = ['completed', 'error', 'interrupted'].includes(runStatus);
+    setActiveRunId(terminal ? null : runId);
+    if (terminal) refreshRuns();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runStatus, runId]);
+
+  const onStarted = async (runId) => {
+    setActiveRunId(runId);
+    setSelectedRunId(runId);
+    await refreshRuns();
   };
 
   return (
-    <div className="App">
-      <header className="App-header">
-        <h1>AI Image Sorter</h1>
-        <p>Llama-server Health: <strong>{health}</strong></p>
+    <div className="min-h-screen bg-slate-50 text-slate-900 font-sans p-6 flex flex-col items-center">
+      <div className="max-w-3xl w-full space-y-8">
+        <header className="text-center space-y-2">
+          <h1 className="text-4xl font-extrabold tracking-tight">AI Image Sorter</h1>
+          <p className="text-slate-500 text-lg">
+            Organize your images instantly using Qwen2.5-VL
+          </p>
+        </header>
 
-        <form onSubmit={handleStartSort} style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxWidth: '400px', margin: '0 auto' }}>
-          <input 
-            type="text" 
-            placeholder="Input Path" 
-            value={inputPath} 
-            onChange={(e) => setInputPath(e.target.value)} 
-            required 
-            disabled={status === 'processing'}
-          />
-          <input 
-            type="text" 
-            placeholder="Output Path" 
-            value={outputPath} 
-            onChange={(e) => setOutputPath(e.target.value)} 
-            required 
-            disabled={status === 'processing'}
-          />
-          <button type="submit" disabled={status === 'processing'}>
-            {status === 'processing' ? 'Sorting...' : 'Start Sorting'}
-          </button>
-        </form>
+        <ServerStatus />
 
-        {status === 'processing' && (
-          <div style={{ marginTop: '20px', width: '80%', maxWidth: '400px' }}>
-            <div style={{ background: '#ccc', borderRadius: '5px', height: '20px', width: '100%' }}>
-              <div style={{ background: '#4caf50', height: '100%', width: `${progress}%`, borderRadius: '5px', transition: 'width 0.3s' }}></div>
+        <RunControls
+          runs={runs}
+          activeRunId={activeRunId}
+          onStarted={onStarted}
+          onPick={(id) => setSelectedRunId(id)}
+        />
+
+        {run && (
+          <div className="bg-white p-8 rounded-3xl shadow-xl border border-slate-100 space-y-6">
+            <div className="text-sm text-slate-500">
+              {run.inputPath} → {run.outputPath}
             </div>
-            <p>{progress}% - Processing: {currentFile}</p>
+            <PassOverview run={run} />
+            <ProgressBar run={run} />
+            <ItemLog run={run} />
+            {run.error && (
+              <div className="p-3 rounded-xl text-center text-sm bg-red-50 text-red-600 border border-red-100">
+                {run.error}
+              </div>
+            )}
           </div>
         )}
 
-        {message && <p style={{ color: status === 'error' ? 'red' : 'green' }}>{message}</p>}
-      </header>
+        <footer className="text-center text-slate-400 text-xs">
+          AI Image Sorter &bull; Powered by llama-server &amp; Qwen2.5-VL
+        </footer>
+      </div>
     </div>
   );
 }
